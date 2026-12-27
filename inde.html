@@ -1,0 +1,391 @@
+<!-- ... existing code ... -->
+        <button id="btnAutoExp" type="button"
+          class="px-3 py-1.5 rounded-xl text-xs sm:text-sm font-semibold bg-amber-50 text-amber-800 hover:bg-amber-100 border border-amber-200 transition">
+          Tự hiện giải thích khi sai: BẬT
+        </button>
+        <button id="btnShuffleQ" type="button"
+          class="px-3 py-1.5 rounded-xl text-xs sm:text-sm font-semibold bg-violet-50 text-violet-800 hover:bg-violet-100 border border-violet-200 transition">
+          Xáo trộn câu hỏi
+        </button>
+        <button id="btnRestoreOrder" type="button"
+          class="hidden px-3 py-1.5 rounded-xl text-xs sm:text-sm font-medium bg-white text-slate-700 hover:bg-slate-100 border border-slate-300 transition">
+          Khôi phục thứ tự gốc
+        </button>
+        <button id="btnShuffleOpt" type="button"
+          class="px-3 py-1.5 rounded-xl text-xs sm:text-sm font-semibold bg-sky-50 text-sky-800 hover:bg-sky-100 border border-sky-200 transition">
+          Đảo đáp án A/B/C/D: TẮT
+        </button>
+        <button id="btnLoadBai9" type="button"
+          class="px-3 py-1.5 rounded-xl text-xs sm:text-sm font-medium bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border border-indigo-200 transition">
+          Nạp bài làm cũ (Bài 9: 22/24)
+        </button>
+        <button id="btnReset" type="button"
+          class="px-3 py-1.5 rounded-xl text-xs sm:text-sm font-medium bg-white text-slate-700 hover:bg-slate-100 border border-slate-300 transition">
+          Làm lại tất cả
+        </button>
+      </div>
+    </div>
+<!-- ... existing code ... -->
+  <!-- Nội dung danh sách câu hỏi -->
+  <main class="max-w-6xl mx-auto px-4 sm:px-6 py-6 space-y-4">
+    <!-- Lưới điều hướng nhanh câu hỏi theo thứ tự đang hiển thị -->
+    <section id="navSection" class="bg-white rounded-2xl border border-slate-200 p-3.5 sm:p-4 shadow-sm">
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+        <div class="text-xs font-bold uppercase tracking-wide text-slate-600">
+          Điều hướng nhanh (<span id="navCount">0</span> câu)
+        </div>
+        <div class="flex flex-wrap items-center gap-3 text-[11px] text-slate-500">
+          <span class="inline-flex items-center gap-1"><i class="w-2.5 h-2.5 rounded bg-emerald-500 inline-block"></i>Đúng</span>
+          <span class="inline-flex items-center gap-1"><i class="w-2.5 h-2.5 rounded bg-rose-500 inline-block"></i>Sai</span>
+          <span class="inline-flex items-center gap-1"><i class="w-2.5 h-2.5 rounded bg-indigo-600 inline-block"></i>Đã chọn</span>
+          <span class="inline-flex items-center gap-1"><i class="w-2.5 h-2.5 rounded bg-slate-200 inline-block"></i>Chưa làm</span>
+        </div>
+      </div>
+      <div id="navGrid" class="grid grid-cols-6 sm:grid-cols-10 md:grid-cols-14 lg:grid-cols-18 gap-1.5"></div>
+    </section>
+
+    <div id="questionList" class="space-y-4"></div>
+  </main>
+
+  <script>
+// ... existing code ...
+    // =========================================================================
+    // 2. QUẢN LÝ TRẠNG THÁI & LƯU TRỮ LOCALSTORAGE
+    // =========================================================================
+    const STORAGE_KEY = 'lich_su_b7_b9_d2311_v4';
+    const defaultState = {
+      ans: {},
+      instant: true,
+      submitted: false,
+      autoExp: true,
+      activeTab: 'all',
+      wrongOnly: false,
+      openExp: {},
+      shuffledOrder: null,     // Mảng ID câu hỏi sau khi Fisher-Yates (lưu cố định)
+      shuffleSeed: null,       // Seed số nguyên để đảo phương án A/B/C/D ổn định
+      shuffleOptions: false    // Công tắc đảo phương án A/B/C/D
+    };
+
+    let state = loadState();
+
+    function loadState() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === 'object') {
+            return {
+              ...defaultState,
+              ...parsed,
+              ans: parsed.ans && typeof parsed.ans === 'object' ? parsed.ans : {},
+              openExp: parsed.openExp && typeof parsed.openExp === 'object' ? parsed.openExp : {},
+              shuffledOrder: Array.isArray(parsed.shuffledOrder) ? parsed.shuffledOrder : null,
+              shuffleSeed: typeof parsed.shuffleSeed === 'number' ? parsed.shuffleSeed : null,
+              shuffleOptions: Boolean(parsed.shuffleOptions)
+            };
+          }
+        }
+      } catch (err) {
+        console.warn('Không thể đọc localStorage:', err);
+      }
+      return { ...defaultState };
+    }
+
+    function saveState() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      } catch (err) {
+        console.warn('Không thể lưu localStorage:', err);
+      }
+    }
+
+    // Thuật toán Fisher-Yates (hỗ trợ PRNG có seed để đảo phương án ổn định)
+    function mulberry32(seed) {
+      let a = seed >>> 0;
+      return function () {
+        a |= 0;
+        a = (a + 0x6D2B79F5) | 0;
+        let t = Math.imul(a ^ (a >>> 15), 1 | a);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+    }
+
+    function fisherYates(arr, rng = Math.random) {
+      const copy = arr.slice();
+      for (let i = copy.length - 1; i > 0; i--) {
+        const j = Math.floor(rng() * (i + 1));
+        [copy[i], copy[j]] = [copy[j], copy[i]];
+      }
+      return copy;
+    }
+
+    function hashString(str) {
+      let h = 2166136261;
+      for (let i = 0; i < str.length; i++) {
+        h ^= str.charCodeAt(i);
+        h = Math.imul(h, 16777619);
+      }
+      return h >>> 0;
+    }
+
+    // Trả về danh sách phương án hiển thị (mỗi phần tử: { displayKey, origKey, text })
+    function getMcqDisplayOptions(q) {
+      const base = q.options.map((text, idx) => ({ origKey: LETTERS[idx], text }));
+      if (!state.shuffleOptions) {
+        return base.map((item) => ({ ...item, displayKey: item.origKey }));
+      }
+      const seed = (state.shuffleSeed ?? 1337) ^ hashString(q.id);
+      const shuffled = fisherYates(base, mulberry32(seed));
+      return shuffled.map((item, idx) => ({ ...item, displayKey: LETTERS[idx] }));
+    }
+
+    function shuffleQuestions() {
+      const baseIds = Array.isArray(state.shuffledOrder) && state.shuffledOrder.length
+        ? state.shuffledOrder.filter((id) => QUESTIONS.some((q) => q.id === id))
+        : QUESTIONS.map((q) => q.id);
+      const missingIds = QUESTIONS.map((q) => q.id).filter((id) => !baseIds.includes(id));
+      const allIds = [...baseIds, ...missingIds];
+
+      if (state.activeTab === 'all') {
+        state.shuffledOrder = fisherYates(allIds);
+      } else {
+        const tabIds = allIds.filter((id) => QUESTIONS.find((q) => q.id === id)?.section === state.activeTab);
+        const shuffledTab = fisherYates(tabIds);
+        let tIdx = 0;
+        state.shuffledOrder = allIds.map((id) =>
+          QUESTIONS.find((q) => q.id === id)?.section === state.activeTab ? shuffledTab[tIdx++] : id
+        );
+      }
+      if (state.shuffleSeed === null) {
+        state.shuffleSeed = Math.floor(Math.random() * 1e9) + 1;
+      }
+      saveState();
+      render();
+      showToast(
+        state.activeTab === 'all'
+          ? 'Đã xáo trộn thứ tự toàn bộ câu hỏi (Fisher-Yates) và lưu vào bộ nhớ.'
+          : 'Đã xáo trộn thứ tự câu hỏi trong tab đang chọn và lưu vào bộ nhớ.',
+        'success'
+      );
+    }
+
+    function restoreOriginalOrder() {
+      state.shuffledOrder = null;
+      saveState();
+      render();
+      showToast('Đã khôi phục thứ tự câu hỏi gốc.', 'info');
+    }
+
+    function toggleShuffleOptions() {
+      state.shuffleOptions = !state.shuffleOptions;
+      if (state.shuffleOptions && state.shuffleSeed === null) {
+        state.shuffleSeed = Math.floor(Math.random() * 1e9) + 1;
+      }
+      saveState();
+      render();
+      showToast(
+        state.shuffleOptions
+          ? 'Đã bật đảo đáp án A/B/C/D (vẫn chấm theo đáp án gốc).'
+          : 'Đã tắt đảo đáp án A/B/C/D.',
+        'info'
+      );
+    }
+
+    function getOrderedQuestions() {
+      if (!Array.isArray(state.shuffledOrder) || !state.shuffledOrder.length) {
+        return QUESTIONS;
+      }
+      const map = new Map(QUESTIONS.map((q) => [q.id, q]));
+      const ordered = [];
+      for (const id of state.shuffledOrder) {
+        if (map.has(id)) {
+          ordered.push(map.get(id));
+          map.delete(id);
+        }
+      }
+      for (const q of map.values()) ordered.push(q);
+      return ordered;
+    }
+
+// ... existing code ...
+    function getFilteredQuestions(wrongQIds) {
+      return getOrderedQuestions().filter((q) => {
+        if (state.activeTab !== 'all' && q.section !== state.activeTab) return false;
+        if (state.wrongOnly) {
+          if (!isGradedView()) return false;
+          return wrongQIds.has(q.id);
+        }
+        return true;
+      });
+    }
+
+    function getQuestionStatus(q, graded) {
+      if (q.type === 'mcq') {
+        const p = state.ans[q.id];
+        if (!p) return 'idle';
+        if (!graded) return 'picked';
+        return p === q.ans ? 'ok' : 'bad';
+      }
+      const map = state.ans[q.id] || {};
+      const keys = Object.keys(map);
+      if (!keys.length) return 'idle';
+      if (!graded) return 'picked';
+      const hasBad = q.items.some((it) => map[it.k] && map[it.k] !== it.ans);
+      if (hasBad) return 'bad';
+      const allOk = q.items.every((it) => map[it.k] === it.ans);
+      return allOk ? 'ok' : 'picked';
+    }
+
+    function renderNavGrid(list, graded) {
+      const navSection = document.getElementById('navSection');
+      const navGrid = document.getElementById('navGrid');
+      const navCount = document.getElementById('navCount');
+      navCount.textContent = String(list.length);
+
+      if (!list.length) {
+        navSection.classList.add('hidden');
+        navGrid.innerHTML = '';
+        return;
+      }
+      navSection.classList.remove('hidden');
+
+      const toneClass = {
+        idle: 'bg-slate-100 text-slate-700 border-slate-200 hover:bg-slate-200',
+        picked: 'bg-indigo-600 text-white border-indigo-600 hover:bg-indigo-700',
+        ok: 'bg-emerald-500 text-white border-emerald-600 hover:bg-emerald-600',
+        bad: 'bg-rose-500 text-white border-rose-600 hover:bg-rose-600'
+      };
+
+      const frag = document.createDocumentFragment();
+      list.forEach((q, idx) => {
+        const status = getQuestionStatus(q, graded);
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.title = ${q.sectionLabel} - ${q.badge};
+        btn.textContent = String(idx + 1);
+        btn.className = h-8 rounded-lg border text-xs font-bold transition ${toneClass[status]};
+        btn.addEventListener('click', () => {
+          const el = document.getElementById(q.id);
+          if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        });
+        frag.appendChild(btn);
+      });
+      navGrid.innerHTML = '';
+      navGrid.appendChild(frag);
+    }
+
+    // =========================================================================
+    // 4. HIỂN THỊ GIAO DIỆN
+    // =========================================================================
+    function updateHeader(stats) {
+      const graded = isGradedView();
+      document.getElementById('statAnswered').textContent = ${stats.answeredUnits} / ${stats.totalUnits};
+      document.getElementById('statCorrect').textContent = graded ? String(stats.correctUnits) : '0';
+      document.getElementById('statWrong').textContent = graded ? String(stats.wrongUnits) : '0';
+      document.getElementById('statScore').textContent =
+        graded && stats.totalUnits ? ((stats.correctUnits / stats.totalUnits) * 10).toFixed(2) : '--';
+
+      const btnRestore = document.getElementById('btnRestoreOrder');
+      btnRestore.classList.toggle('hidden', !Array.isArray(state.shuffledOrder));
+
+      const btnShuffleOpt = document.getElementById('btnShuffleOpt');
+      btnShuffleOpt.textContent = Đảo đáp án A/B/C/D: ${state.shuffleOptions ? 'BẬT' : 'TẮT'};
+      btnShuffleOpt.className = state.shuffleOptions
+        ? 'px-3 py-1.5 rounded-xl text-xs sm:text-sm font-semibold bg-sky-600 text-white border border-sky-600 transition'
+        : 'px-3 py-1.5 rounded-xl text-xs sm:text-sm font-semibold bg-sky-50 text-sky-800 hover:bg-sky-100 border border-sky-200 transition';
+// ... existing code ...
+      const graded = isGradedView();
+      renderNavGrid(list, graded);
+      const frag = document.createDocumentFragment();
+
+      for (const q of list) {
+        const card = document.createElement('article');
+        card.id = q.id;
+        card.className = 'bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-sm space-y-3 scroll-mt-44';
+// ... existing code ...
+          const picked = state.ans[q.id];
+          const isGradedMcq = graded && Boolean(picked);
+          const locked = state.instant && Boolean(picked);
+          const displayOpts = getMcqDisplayOptions(q);
+          const correctDisplayKey = displayOpts.find((o) => o.origKey === q.ans)?.displayKey || q.ans;
+
+          const grid = document.createElement('div');
+          grid.className = 'grid grid-cols-1 sm:grid-cols-2 gap-2';
+
+          displayOpts.forEach((opt) => {
+            const letter = opt.displayKey;
+            const isSel = picked === opt.origKey;
+            let cls = 'border-slate-200 bg-slate-50/70 hover:bg-slate-100 text-slate-800';
+            let icon = '';
+
+            if (isGradedMcq) {
+              if (opt.origKey === q.ans) {
+                cls = 'border-emerald-500 bg-emerald-50 text-emerald-950 font-semibold';
+                icon = '<span class="ml-auto shrink-0 text-emerald-700 font-bold">✓</span>';
+              } else if (isSel) {
+                cls = 'border-rose-500 bg-rose-50 text-rose-950 font-semibold';
+                icon = '<span class="ml-auto shrink-0 text-rose-700 font-bold">✗</span>';
+              } else {
+                cls = 'border-slate-200 bg-slate-50/40 text-slate-500';
+              }
+            } else if (isSel) {
+              cls = 'border-indigo-600 bg-indigo-50 text-indigo-950 font-semibold';
+            }
+
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.disabled = locked;
+            btn.className = w-full text-left px-3.5 py-2.5 rounded-xl border text-sm transition flex items-start gap-2.5 ${cls} ${locked ? 'cursor-default' : ''};
+            const origTag = state.shuffleOptions && isGradedMcq ?  <span class="text-[11px] opacity-65">(gốc ${opt.origKey})</span> : '';
+            btn.innerHTML = <span class="font-bold shrink-0">${letter}.</span><span class="flex-1">${opt.text}${origTag}</span>${icon};
+            btn.addEventListener('click', () => {
+              if (locked) return;
+              state.ans[q.id] = opt.origKey;
+              saveState();
+              render();
+            });
+            grid.appendChild(btn);
+          });
+          card.appendChild(grid);
+
+          if (picked) {
+            const meta = document.createElement('div');
+            meta.className = 'flex flex-wrap items-center justify-between gap-2 pt-1';
+
+            const status = document.createElement('span');
+            if (isGradedMcq) {
+              const right = picked === q.ans;
+              status.className = text-xs sm:text-sm font-semibold ${right ? 'text-emerald-700' : 'text-rose-700'};
+              const ansLabel = state.shuffleOptions ? ${correctDisplayKey} (gốc ${q.ans}) : q.ans;
+              status.textContent = right ? '✓ Chính xác!' : ✗ Chưa đúng (Đáp án đúng: ${ansLabel});
+            } else {
+              const pickedDisplay = displayOpts.find((o) => o.origKey === picked)?.displayKey || picked;
+              status.className = 'text-xs font-medium text-indigo-700';
+              status.textContent = Đã chọn: ${pickedDisplay};
+            }
+            meta.appendChild(status);
+// ... existing code ...
+            const showExp = isGradedMcq && q.exp && ((picked !== q.ans && state.autoExp) || Boolean(state.openExp[q.id]));
+            if (showExp) {
+              const right = picked === q.ans;
+              const expBox = document.createElement('div');
+              expBox.className = `rounded-xl px-3.5 py-2.5 text-xs sm:text-sm border ${
+                right ? 'bg-emerald-50/70 border-emerald-200 text-emerald-950' : 'bg-amber-50 border-amber-300 text-amber-950'
+              }`;
+              const ansNote = state.shuffleOptions ? Đáp án ${correctDisplayKey} (gốc ${q.ans}) : Đáp án ${q.ans};
+              expBox.innerHTML = <strong>${right ? 'Giải thích' : 'Giải thích lỗi sai'} (${ansNote}):</strong> ${q.exp};
+              card.appendChild(expBox);
+            }
+          }
+        } else {
+// ... existing code ...
+    // =========================================================================
+    // 5. GẮN SỰ KIỆN ĐIỀU KHIỂN
+    // =========================================================================
+    document.getElementById('btnShuffleQ').addEventListener('click', shuffleQuestions);
+    document.getElementById('btnRestoreOrder').addEventListener('click', restoreOriginalOrder);
+    document.getElementById('btnShuffleOpt').addEventListener('click', toggleShuffleOptions);
+
+    document.getElementById('btnMode').addEventListener('click', () => {
+// ... existing code ...
